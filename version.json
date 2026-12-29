@@ -4,7 +4,10 @@
   "file": "源堡×命定_复杂正文战斗移植包.json",
   "entryCount": 47,
   "sha256": "82a91991e5879d547619bb4e4c6d9fe97f9126b7ff7fcb775522ffce83de585f",
-  "updatedAt": "2026-12-29T12:23:26+08:00",
+  "scriptVersion": "1.2.0",
+  "scriptFile": "updater.js",
+  "scriptSha256": "6f897ee9ae7d8216a1c8bf0b1fae0b01535cc9f48a4625e3291bea9dba509a39",
+  "updatedAt": "2026-12-29T12:48:22+08:00",
   "changelog": "v3.1 修复天使酱预设将战斗卡标题误判为剧情摘要及二次单独编译导致关闭 UID 2 切不回一维地图的问题。UID 11 的七个 summary 结束标签在右尖括号前保留一个空格，符合 HTML 规范；请保留这个空格，避免整条战斗协议在发出前被过滤。",
   "sourceFile": "源堡×命定_复杂正文战斗移植包 v3.1.json"
 }
