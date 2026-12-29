@@ -2,7 +2,7 @@
     'use strict';
 
     const SCRIPT_NAME = '诡秘战斗世界书 · 云端一键更新';
-    const SCRIPT_VERSION = '1.2.0';
+    const SCRIPT_VERSION = '1.2.1';
     const QUICK_UPDATE_BTN = '⚡ 一键更新战斗书';
     const SETTINGS_BTN = '⚙️ 战斗书设置';
     const API_NAME = '__LOTM_COMBAT_WB_UPDATER__';
@@ -90,6 +90,7 @@
             appendInexistentScriptButtons: pick('appendInexistentScriptButtons'),
             getButtonEvent: pick('getButtonEvent'),
             eventOn: pick('eventOn'),
+            triggerSlash: pick('triggerSlash'),
         };
     }
 
@@ -124,6 +125,13 @@
         } catch (_) {}
         if (!String(cfg.sourceInput || '').trim()) {
             cfg.sourceInput = DEFAULT_REPO_SLUG;
+        } else {
+            // 自动将纯 https://github.com/owner/repo.git 规范化为 owner/repo 简写，兼容旧版启动壳缓存
+            const ghRepoOnly = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(cfg.sourceInput.trim());
+            if (ghRepoOnly) {
+                cfg.sourceInput = `${ghRepoOnly[1]}/${ghRepoOnly[2]}`;
+                saveCfg();
+            }
         }
         if (!String(cfg.branch || '').trim()) {
             cfg.branch = 'main';
@@ -342,6 +350,7 @@
         let localVersion = '';
         let uid1Enabled = true;
         let uid2Enabled = true;
+        let uid2IsLegacyDefaultOff = false;
 
         if (primaryRefBook && th.getWorldbook) {
             try {
@@ -350,7 +359,13 @@
                 const e1 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][内核]本次模板的坐标开关标记'));
                 const e2 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][二维战场坐标]'));
                 if (e1 && typeof e1.enabled === 'boolean') uid1Enabled = e1.enabled;
-                if (e2 && typeof e2.enabled === 'boolean') uid2Enabled = e2.enabled;
+                if (e2 && typeof e2.enabled === 'boolean') {
+                    uid2Enabled = e2.enabled;
+                    // v2.5 时代 UID 2 出厂为「默认关闭=一维轴线」，升级到 v3.x 时应自动升级为新版默认二维网格
+                    if (!e2.enabled && /默认关闭/.test(String(e2?.name || e2?.comment || ''))) {
+                        uid2IsLegacyDefaultOff = true;
+                    }
+                }
             } catch (_) {}
         }
 
@@ -368,6 +383,7 @@
             localVersion,
             uid1Enabled,
             uid2Enabled,
+            uid2IsLegacyDefaultOff,
         };
     }
 
@@ -421,16 +437,63 @@
         });
     }
 
-    async function loadStWorldInfoModule() {
-        try {
-            const root = getRootWindow();
-            const url = new URL('/scripts/world-info.js', root.location.href).href;
-            const mod = await import(url);
-            if (mod && typeof mod.saveWorldInfo === 'function') {
-                return mod;
+    async function enableBookGlobally(targetBookName, replaceOldMatches = true) {
+        const th = getTH();
+        const root = getRootWindow();
+        if (th.getGlobalWorldbookNames && th.rebindGlobalWorldbooks) {
+            const curGlobal = th.getGlobalWorldbookNames() || [];
+            const nextGlobal = [];
+            for (const name of curGlobal) {
+                const mapped = (replaceOldMatches && BOOK_MATCH_RE.test(name)) ? targetBookName : name;
+                if (!nextGlobal.includes(mapped)) nextGlobal.push(mapped);
             }
-        } catch (_) {}
-        return null;
+            if (!nextGlobal.includes(targetBookName)) nextGlobal.push(targetBookName);
+            await th.rebindGlobalWorldbooks(nextGlobal);
+            const after = th.getGlobalWorldbookNames() || [];
+            if (after.includes(targetBookName)) return true;
+        }
+        // STScript /world 官方命令兜底（兼容任何未暴露 rebindGlobalWorldbooks 的宿主版本）
+        const slashCmd = `/world state=on "${targetBookName.replace(/"/g, '')}"`;
+        if (th.triggerSlash) {
+            await th.triggerSlash(slashCmd);
+            return true;
+        }
+        const execSlash = root.SillyTavern?.getContext?.()?.executeSlashCommandsWithOptions;
+        if (typeof execSlash === 'function') {
+            await execSlash(slashCmd, { handleParserErrors: false });
+            return true;
+        }
+        return false;
+    }
+
+    async function toggleUid2Dimension() {
+        if (isBusy) return;
+        const st = await inspectLocalState();
+        if (!st.primaryRefBook) {
+            notify('warning', '请先更新或导入战斗世界书后再切换坐标模式。');
+            return;
+        }
+        const th = getTH();
+        if (!th.updateWorldbookWith) {
+            notify('error', '当前双马尾版本未暴露 updateWorldbookWith 接口。');
+            return;
+        }
+        isBusy = true;
+        try {
+            const nextState = !st.uid2Enabled;
+            await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e => {
+                if (String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][二维战场坐标]')) {
+                    return { ...e, enabled: nextState };
+                }
+                return e;
+            }));
+            notify('success', `已切换为：${nextState ? '二维网格战场 (UID 2 开)' : '一维轴线战场 (UID 2 关)'}`);
+            await refreshPanelStatus();
+        } catch (err) {
+            notify('error', `切换坐标开关失败：${err?.message || err}`);
+        } finally {
+            isBusy = false;
+        }
     }
 
     async function applyWorldbookUpdate(rawStInput, sourceDesc) {
@@ -441,13 +504,16 @@
         const stateBefore = await inspectLocalState();
         const th = getTH();
 
+        // 若旧书为 v2.5 时代出厂「默认关闭」的一维状态，升至 v3.x 时自动升级开启二维网格；仅在玩家于 v2.8+ 手动关掉时才保留关闭
+        const effectiveUid2Enabled = stateBefore.uid2IsLegacyDefaultOff ? true : stateBefore.uid2Enabled;
+
         if (cfg.preserveToggles && stateBefore.primaryRefBook) {
             for (const entry of Object.values(cloned.entries)) {
                 const cmt = String(entry?.comment || '');
                 if (cmt.includes('[诡秘战斗][内核]本次模板的坐标开关标记')) {
                     entry.disable = !stateBefore.uid1Enabled;
                 } else if (cmt.includes('[诡秘战斗][开关][二维战场坐标]')) {
-                    entry.disable = !stateBefore.uid2Enabled;
+                    entry.disable = !effectiveUid2Enabled;
                 }
             }
         }
@@ -457,29 +523,26 @@
             : (stateBefore.primaryRefBook || FIXED_BOOK_NAME);
 
         let writeEngine = '';
-        const wiMod = await loadStWorldInfoModule();
+        let scanDepthDefault = 'same_as_global';
+        if (stateBefore.primaryRefBook && th.getWorldbook) {
+            try {
+                const sample = await th.getWorldbook(stateBefore.primaryRefBook);
+                const s0 = sample.find(x => Number(x?.uid) === 0);
+                if (s0 && s0.strategy && s0.strategy.scan_depth === null) {
+                    scanDepthDefault = null;
+                }
+            } catch (_) {}
+        }
+        const thEntries = convertRawStToThEntries(cloned, scanDepthDefault);
 
-        if (wiMod) {
-            await wiMod.saveWorldInfo(targetBookName, cloned, true);
-            if (typeof wiMod.updateWorldInfoList === 'function') {
-                await wiMod.updateWorldInfoList();
-            }
-            writeEngine = 'SillyTavern 原生无损引擎';
-        } else {
-            let scanDepthDefault = 'same_as_global';
-            if (stateBefore.primaryRefBook && th.getWorldbook) {
-                try {
-                    const sample = await th.getWorldbook(stateBefore.primaryRefBook);
-                    const s0 = sample.find(x => Number(x?.uid) === 0);
-                    if (s0 && s0.strategy && s0.strategy.scan_depth === null) {
-                        scanDepthDefault = null;
-                    }
-                } catch (_) {}
-            }
-            const thEntries = convertRawStToThEntries(cloned, scanDepthDefault);
+        // Tier 1（主力全端兼容通道）：直接通过双马尾顶层接口写入（避免在子 iframe 内动态 import world-info.js 引发 iOS WebKit 循环依赖 TDZ 报错）
+        let wroteOk = false;
+        let lastWriteErr = null;
+        try {
             if (th.createOrReplaceWorldbook) {
                 await th.createOrReplaceWorldbook(targetBookName, thEntries);
                 writeEngine = 'TavernHelper.createOrReplaceWorldbook';
+                wroteOk = true;
             } else if (th.replaceWorldbook) {
                 const exists = (th.getWorldbookNames?.() || []).includes(targetBookName);
                 if (!exists && th.createWorldbook) {
@@ -488,6 +551,7 @@
                     await th.replaceWorldbook(targetBookName, thEntries);
                 }
                 writeEngine = 'TavernHelper.replaceWorldbook';
+                wroteOk = true;
             } else if (th.deleteWorldbookEntries && th.createWorldbookEntries) {
                 const exists = (th.getWorldbookNames?.() || []).includes(targetBookName);
                 if (!exists && th.createWorldbook) {
@@ -496,28 +560,42 @@
                 await th.deleteWorldbookEntries(targetBookName, () => true);
                 await th.createWorldbookEntries(targetBookName, thEntries);
                 writeEngine = 'TavernHelper.createWorldbookEntries';
+                wroteOk = true;
+            }
+        } catch (thErr) {
+            lastWriteErr = thErr;
+            console.warn('[战斗世界书更新] TavernHelper 写入异常，尝试后端直写兜底:', thErr);
+        }
+
+        // Tier 2（后端 REST API 兜底，不动态 import 任何前端循环模块）
+        if (!wroteOk) {
+            const ctx = getRootWindow().SillyTavern?.getContext?.();
+            if (ctx?.getRequestHeaders) {
+                const resp = await fetch('/api/worldinfo/edit', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({ name: targetBookName, data: cloned }),
+                });
+                if (!resp.ok) {
+                    throw new Error(`写入世界书失败 (HTTP ${resp.status})${lastWriteErr ? '；原错：' + (lastWriteErr.message || lastWriteErr) : ''}`);
+                }
+                writeEngine = 'SillyTavern REST /api/worldinfo/edit';
+                wroteOk = true;
             } else {
-                throw new Error('当前酒馆环境未暴露世界书写入接口（world-info.js 与 TavernHelper 写入函数均不可用）');
+                throw new Error(lastWriteErr?.message || '当前酒馆环境未暴露世界书写入接口');
             }
         }
 
         const bindNotes = [];
         try {
-            if (th.getGlobalWorldbookNames && th.rebindGlobalWorldbooks) {
-                const curGlobal = th.getGlobalWorldbookNames() || [];
-                const hadAnyCombatGlobal = curGlobal.some(n => n === FIXED_BOOK_NAME || BOOK_MATCH_RE.test(n));
-                if (hadAnyCombatGlobal) {
-                    const nextGlobal = [];
-                    for (const name of curGlobal) {
-                        const mapped = (cfg.unifyFixedName && BOOK_MATCH_RE.test(name)) ? targetBookName : name;
-                        if (!nextGlobal.includes(mapped)) nextGlobal.push(mapped);
-                    }
-                    await th.rebindGlobalWorldbooks(nextGlobal);
-                    bindNotes.push('已自动将全局启用绑定平滑切换至本书');
-                } else if (cfg.autoBindGlobal && stateBefore.activeCharMatches.length === 0) {
-                    await th.rebindGlobalWorldbooks([...curGlobal, targetBookName]);
-                    bindNotes.push('已在全局世界书中自动启用本书');
-                }
+            const curGlobal = (th.getGlobalWorldbookNames ? th.getGlobalWorldbookNames() : []) || [];
+            const hadAnyCombatGlobal = curGlobal.some(n => n === FIXED_BOOK_NAME || BOOK_MATCH_RE.test(n));
+            if (hadAnyCombatGlobal) {
+                const ok = await enableBookGlobally(targetBookName, Boolean(cfg.unifyFixedName));
+                if (ok) bindNotes.push('已自动将全局启用绑定平滑切换至本书');
+            } else if (cfg.autoBindGlobal && stateBefore.activeCharMatches.length === 0) {
+                const ok = await enableBookGlobally(targetBookName, false);
+                if (ok) bindNotes.push('已在全局世界书中自动启用本书');
             }
         } catch (err) {
             console.warn('[战斗世界书更新] 迁移全局绑定异常:', err);
@@ -563,9 +641,11 @@
         cfg.lastSyncAt = new Date().toLocaleString('zh-CN', { hour12: false });
         saveCfg();
 
-        const toggleSummary = cfg.preserveToggles && stateBefore.primaryRefBook
-            ? `二维地图开关保持：${stateBefore.uid2Enabled ? '开启(2D)' : '关闭(1D)'}`
-            : '使用出厂默认开关';
+        const toggleSummary = stateBefore.uid2IsLegacyDefaultOff
+            ? '检测到旧版默认一维(v2.5)，已自动升级开启二维网格(2D)'
+            : cfg.preserveToggles && stateBefore.primaryRefBook
+                ? `二维地图开关保持：${effectiveUid2Enabled ? '开启(2D)' : '关闭(1D)'}`
+                : '使用出厂默认开关(2D)';
 
         return {
             targetBookName,
@@ -593,7 +673,6 @@
         if (!ok) return;
 
         const th = getTH();
-        const wiMod = await loadStWorldInfoModule();
         if (th.getGlobalWorldbookNames && th.rebindGlobalWorldbooks) {
             const curG = th.getGlobalWorldbookNames() || [];
             if (curG.some(n => state.oldExtraBooks.includes(n))) {
@@ -620,9 +699,6 @@
             } catch (e) {
                 console.warn(`[战斗世界书更新] 删除旧书 ${oldName} 失败:`, e);
             }
-        }
-        if (wiMod && typeof wiMod.updateWorldInfoList === 'function') {
-            await wiMod.updateWorldInfoList();
         }
         notify('success', `已清理 ${deleted} 本旧版本世界书副本！`);
         await refreshPanelStatus();
@@ -669,6 +745,12 @@
   display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px;
   background: rgba(212, 175, 106, 0.18); color: #f3d796; border: 1px solid rgba(212, 175, 106, 0.35);
 }
+#${PANEL_ID} .lcu-mini-btn {
+  display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; border: 1px solid rgba(212, 175, 106, 0.42);
+  background: rgba(212, 175, 106, 0.16); color: #f5da9b; vertical-align: baseline;
+}
+#${PANEL_ID} .lcu-mini-btn:hover { background: rgba(212, 175, 106, 0.32); }
 #${PANEL_ID} .lcu-field { margin-bottom: 11px; }
 #${PANEL_ID} .lcu-label { display: block; font-size: 12.5px; color: #cfc3af; margin-bottom: 4px; }
 #${PANEL_ID} .lcu-row { display: flex; gap: 8px; }
@@ -762,15 +844,21 @@
             const bindList = [];
             if (st.activeGlobalMatches.length) bindList.push(`全局已启用 (${st.activeGlobalMatches.map(escHtml).join('、')})`);
             if (st.activeCharMatches.length) bindList.push(`角色卡已绑定 (${st.activeCharMatches.map(escHtml).join('、')})`);
-            const bindHtml = bindList.length ? bindList.join(' ｜ ') : '<span style="color:#f2b880">尚未在全局或当前角色卡勾选启用</span>';
+            const bindHtml = bindList.length
+                ? bindList.join(' ｜ ')
+                : `<span style="color:#f2b880">尚未在全局或角色卡勾选启用</span>` +
+                  (st.primaryRefBook ? ` &nbsp;<button type="button" class="lcu-mini-btn" data-act="bind-global">⚡ 点此一键全局启用</button>` : '');
             const dimText = st.primaryRefBook ? (st.uid2Enabled ? '二维网格 (UID 2 开)' : '一维轴线 (UID 2 关)') : '-';
+            const dimBtn = st.primaryRefBook
+                ? ` &nbsp;<button type="button" class="lcu-mini-btn" data-act="toggle-dim">⇄ 切换 2D/1D</button>`
+                : '';
             const bootMode = loaderInfo?.activeSource || '内置离线基底';
 
             statEl.innerHTML =
                 `<div>当前本地书名：<b>${bookLabel}</b> &nbsp;<span class="lcu-badge">${verLabel}</span></div>` +
                 `<div>更新脚本版本：<b>v${escHtml(SCRIPT_VERSION)}</b>（${escHtml(bootMode)} · 支持打开酒馆自动热更）</div>` +
                 `<div>启用绑定状态：${bindHtml}</div>` +
-                `<div>当前坐标开关：${escHtml(dimText)}${cfg.lastSyncAt ? ` ｜ 上次同步：${escHtml(cfg.lastSyncAt)}` : ''}</div>`;
+                `<div>当前坐标开关：${escHtml(dimText)}${dimBtn}${cfg.lastSyncAt ? ` ｜ 上次同步：${escHtml(cfg.lastSyncAt)}` : ''}</div>`;
 
             if (cleanBtn) {
                 if (st.oldExtraBooks.length > 0 && st.matchedBooks.includes(FIXED_BOOK_NAME)) {
@@ -1065,6 +1153,24 @@
         });
         doc.getElementById(`${PANEL_ID}-close`).addEventListener('click', () => {
             if (!isBusy) closePanel();
+        });
+        doc.getElementById(`${PANEL_ID}-stat`)?.addEventListener('click', async (e) => {
+            const act = e?.target?.dataset?.act;
+            if (!act || isBusy) return;
+            if (act === 'toggle-dim') {
+                await toggleUid2Dimension();
+            } else if (act === 'bind-global') {
+                const st = await inspectLocalState();
+                if (st.primaryRefBook) {
+                    const ok = await enableBookGlobally(st.primaryRefBook, Boolean(cfg.unifyFixedName));
+                    if (ok) {
+                        notify('success', `已在全局世界书中启用「${st.primaryRefBook}」！`);
+                        await refreshPanelStatus();
+                    } else {
+                        notify('warning', '自动启用未生效，请在酒馆顶部世界书面板手动勾选启用。');
+                    }
+                }
+            }
         });
         doc.getElementById(`${PANEL_ID}-btn-update`).addEventListener('click', () => handleCloudUpdate(false));
         doc.getElementById(`${PANEL_ID}-btn-script`).addEventListener('click', handleManualScriptHotUpdate);
