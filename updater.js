@@ -2,7 +2,7 @@
     'use strict';
 
     const SCRIPT_NAME = '诡秘战斗世界书 · 云端一键更新';
-    const SCRIPT_VERSION = '1.2.1';
+    const SCRIPT_VERSION = '1.2.3';
     const QUICK_UPDATE_BTN = '⚡ 一键更新战斗书';
     const SETTINGS_BTN = '⚙️ 战斗书设置';
     const API_NAME = '__LOTM_COMBAT_WB_UPDATER__';
@@ -351,13 +351,22 @@
         let uid1Enabled = true;
         let uid2Enabled = true;
         let uid2IsLegacyDefaultOff = false;
+        let multiActEnabled = true;
+        let hasMultiActEntry = false;
+        let ecchiEnabled = true;
+        let hasEcchiEntry = false;
+        let maleSbEnabled = false;
+        let hasMaleSbEntry = false;
 
         if (primaryRefBook && th.getWorldbook) {
             try {
                 const entries = await th.getWorldbook(primaryRefBook);
                 localVersion = extractVersionFromThEntries(entries, primaryRefBook);
-                const e1 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][内核]本次模板的坐标开关标记'));
+                const e1 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][内核]'));
                 const e2 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][二维战场坐标]'));
+                const e47 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][多行动高节奏模式]'));
+                const e48 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][欢愉性斗扩展]'));
+                const e82 = entries.find(e => String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][男性春宵状态栏]'));
                 if (e1 && typeof e1.enabled === 'boolean') uid1Enabled = e1.enabled;
                 if (e2 && typeof e2.enabled === 'boolean') {
                     uid2Enabled = e2.enabled;
@@ -365,6 +374,18 @@
                     if (!e2.enabled && /默认关闭/.test(String(e2?.name || e2?.comment || ''))) {
                         uid2IsLegacyDefaultOff = true;
                     }
+                }
+                if (e47 && typeof e47.enabled === 'boolean') {
+                    hasMultiActEntry = true;
+                    multiActEnabled = e47.enabled;
+                }
+                if (e48 && typeof e48.enabled === 'boolean') {
+                    hasEcchiEntry = true;
+                    ecchiEnabled = e48.enabled;
+                }
+                if (e82 && typeof e82.enabled === 'boolean') {
+                    hasMaleSbEntry = true;
+                    maleSbEnabled = e82.enabled;
                 }
             } catch (_) {}
         }
@@ -384,6 +405,12 @@
             uid1Enabled,
             uid2Enabled,
             uid2IsLegacyDefaultOff,
+            multiActEnabled,
+            hasMultiActEntry,
+            ecchiEnabled,
+            hasEcchiEntry,
+            maleSbEnabled,
+            hasMaleSbEntry,
         };
     }
 
@@ -466,11 +493,11 @@
         return false;
     }
 
-    async function toggleUid2Dimension() {
+    async function toggleFeatureSwitch(kind) {
         if (isBusy) return;
         const st = await inspectLocalState();
         if (!st.primaryRefBook) {
-            notify('warning', '请先更新或导入战斗世界书后再切换坐标模式。');
+            notify('warning', '请先更新或导入战斗世界书后再切换功能开关。');
             return;
         }
         const th = getTH();
@@ -480,17 +507,56 @@
         }
         isBusy = true;
         try {
-            const nextState = !st.uid2Enabled;
-            await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e => {
-                if (String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][二维战场坐标]')) {
-                    return { ...e, enabled: nextState };
+            if (kind === 'dim') {
+                const nextState = !st.uid2Enabled;
+                await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e =>
+                    String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][二维战场坐标]')
+                        ? { ...e, enabled: nextState }
+                        : e
+                ));
+                notify('success', `已切换为：${nextState ? '二维网格战场 (2D)' : '一维轴线战场 (1D)'}`);
+            } else if (kind === 'multi') {
+                if (!st.hasMultiActEntry) {
+                    notify('info', '当前本地世界书尚未升至 v3.3，请先点「⚡ 立即更新世界书」！');
+                    return;
                 }
-                return e;
-            }));
-            notify('success', `已切换为：${nextState ? '二维网格战场 (UID 2 开)' : '一维轴线战场 (UID 2 关)'}`);
+                const nextState = !st.multiActEnabled;
+                await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e =>
+                    String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][多行动高节奏模式]')
+                        ? { ...e, enabled: nextState }
+                        : e
+                ));
+                notify('success', `已切换为：${nextState ? '阶梯多动高节奏 (半神2攻2动/天使3攻2动)' : '标准单动 (全员1攻1动)'}`);
+            } else if (kind === 'ecchi') {
+                if (!st.hasEcchiEntry) {
+                    notify('info', '当前本地世界书尚未升至 v3.5，请先点「⚡ 立即更新世界书」！');
+                    return;
+                }
+                const nextState = !st.ecchiEnabled;
+                await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e => {
+                    const nm = String(e?.name || e?.comment || '');
+                    if (nm.includes('[诡秘战斗][开关][欢愉性斗扩展]') || nm.includes('[诡秘性斗]')) {
+                        return { ...e, enabled: nextState };
+                    }
+                    return e;
+                }));
+                notify('success', `欢愉性斗扩展已${nextState ? '开启 (亲密涩涩时自动启用)' : '关闭 (连同32途径性斗专条一并停用)'}`);
+            } else if (kind === 'male') {
+                if (!st.hasMaleSbEntry) {
+                    notify('info', '当前本地世界书尚未升至 v3.5，请先点「⚡ 立即更新世界书」！');
+                    return;
+                }
+                const nextState = !st.maleSbEnabled;
+                await th.updateWorldbookWith(st.primaryRefBook, (wb) => wb.map(e =>
+                    String(e?.name || e?.comment || '').includes('[诡秘战斗][开关][男性春宵状态栏]')
+                        ? { ...e, enabled: nextState }
+                        : e
+                ));
+                notify('success', `男性春宵状态栏已${nextState ? '开启 (涩涩时一并显示在场男性状态栏)' : '关闭 (仅显示女性角色状态栏)'}`);
+            }
             await refreshPanelStatus();
         } catch (err) {
-            notify('error', `切换坐标开关失败：${err?.message || err}`);
+            notify('error', `切换功能开关失败：${err?.message || err}`);
         } finally {
             isBusy = false;
         }
@@ -506,14 +572,23 @@
 
         // 若旧书为 v2.5 时代出厂「默认关闭」的一维状态，升至 v3.x 时自动升级开启二维网格；仅在玩家于 v2.8+ 手动关掉时才保留关闭
         const effectiveUid2Enabled = stateBefore.uid2IsLegacyDefaultOff ? true : stateBefore.uid2Enabled;
+        const effectiveMultiEnabled = stateBefore.hasMultiActEntry ? stateBefore.multiActEnabled : true;
+        const effectiveEcchiEnabled = stateBefore.hasEcchiEntry ? stateBefore.ecchiEnabled : true;
+        const effectiveMaleSbEnabled = stateBefore.hasMaleSbEntry ? stateBefore.maleSbEnabled : false;
 
         if (cfg.preserveToggles && stateBefore.primaryRefBook) {
             for (const entry of Object.values(cloned.entries)) {
                 const cmt = String(entry?.comment || '');
-                if (cmt.includes('[诡秘战斗][内核]本次模板的坐标开关标记')) {
+                if (cmt.includes('[诡秘战斗][内核]')) {
                     entry.disable = !stateBefore.uid1Enabled;
                 } else if (cmt.includes('[诡秘战斗][开关][二维战场坐标]')) {
                     entry.disable = !effectiveUid2Enabled;
+                } else if (cmt.includes('[诡秘战斗][开关][多行动高节奏模式]')) {
+                    entry.disable = !effectiveMultiEnabled;
+                } else if (cmt.includes('[诡秘战斗][开关][欢愉性斗扩展]') || cmt.includes('[诡秘性斗]')) {
+                    entry.disable = !effectiveEcchiEnabled;
+                } else if (cmt.includes('[诡秘战斗][开关][男性春宵状态栏]')) {
+                    entry.disable = !effectiveMaleSbEnabled;
                 }
             }
         }
@@ -848,9 +923,17 @@
                 ? bindList.join(' ｜ ')
                 : `<span style="color:#f2b880">尚未在全局或角色卡勾选启用</span>` +
                   (st.primaryRefBook ? ` &nbsp;<button type="button" class="lcu-mini-btn" data-act="bind-global">⚡ 点此一键全局启用</button>` : '');
-            const dimText = st.primaryRefBook ? (st.uid2Enabled ? '二维网格 (UID 2 开)' : '一维轴线 (UID 2 关)') : '-';
             const dimBtn = st.primaryRefBook
-                ? ` &nbsp;<button type="button" class="lcu-mini-btn" data-act="toggle-dim">⇄ 切换 2D/1D</button>`
+                ? `<button type="button" class="lcu-mini-btn" data-act="toggle-dim">地图: ${st.uid2Enabled ? '2D开' : '1D'} ⇄</button>`
+                : '-';
+            const multiBtn = st.primaryRefBook && st.hasMultiActEntry
+                ? ` <button type="button" class="lcu-mini-btn" data-act="toggle-multi">多动: ${st.multiActEnabled ? '开' : '关'} ⇄</button>`
+                : '';
+            const ecchiBtn = st.primaryRefBook && st.hasEcchiEntry
+                ? ` <button type="button" class="lcu-mini-btn" data-act="toggle-ecchi">性斗: ${st.ecchiEnabled ? '开' : '关'} ⇄</button>`
+                : '';
+            const maleBtn = st.primaryRefBook && st.hasMaleSbEntry
+                ? ` <button type="button" class="lcu-mini-btn" data-act="toggle-male">男状态栏: ${st.maleSbEnabled ? '开' : '关'} ⇄</button>`
                 : '';
             const bootMode = loaderInfo?.activeSource || '内置离线基底';
 
@@ -858,7 +941,7 @@
                 `<div>当前本地书名：<b>${bookLabel}</b> &nbsp;<span class="lcu-badge">${verLabel}</span></div>` +
                 `<div>更新脚本版本：<b>v${escHtml(SCRIPT_VERSION)}</b>（${escHtml(bootMode)} · 支持打开酒馆自动热更）</div>` +
                 `<div>启用绑定状态：${bindHtml}</div>` +
-                `<div>当前坐标开关：${escHtml(dimText)}${dimBtn}${cfg.lastSyncAt ? ` ｜ 上次同步：${escHtml(cfg.lastSyncAt)}` : ''}</div>`;
+                `<div>快捷功能开关：${dimBtn}${multiBtn}${ecchiBtn}${maleBtn}${cfg.lastSyncAt ? ` ｜ 同步：${escHtml(cfg.lastSyncAt)}` : ''}</div>`;
 
             if (cleanBtn) {
                 if (st.oldExtraBooks.length > 0 && st.matchedBooks.includes(FIXED_BOOK_NAME)) {
@@ -1158,7 +1241,13 @@
             const act = e?.target?.dataset?.act;
             if (!act || isBusy) return;
             if (act === 'toggle-dim') {
-                await toggleUid2Dimension();
+                await toggleFeatureSwitch('dim');
+            } else if (act === 'toggle-multi') {
+                await toggleFeatureSwitch('multi');
+            } else if (act === 'toggle-ecchi') {
+                await toggleFeatureSwitch('ecchi');
+            } else if (act === 'toggle-male') {
+                await toggleFeatureSwitch('male');
             } else if (act === 'bind-global') {
                 const st = await inspectLocalState();
                 if (st.primaryRefBook) {
