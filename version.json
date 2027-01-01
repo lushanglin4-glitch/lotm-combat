@@ -1,13 +1,13 @@
 {
   "name": "源堡×命定_复杂正文战斗移植包",
-  "version": "3.6",
+  "version": "3.6.1",
   "file": "源堡×命定_复杂正文战斗移植包.json",
   "entryCount": 84,
-  "sha256": "743bafae9387e9cbb3f8af2177f79b2f569ff834f812dbee6e8a00321ee3c04e",
+  "sha256": "80f7bf0660a470b5f959a9c35d5b05454aa1badeec8488a622df6e2a248ff426",
   "scriptVersion": "1.2.3",
   "scriptFile": "updater.js",
   "scriptSha256": "2eecfc77d71f077af3316c0f7de5a73552ef938c92e521563f9ea10b80deef72",
-  "updatedAt": "2027-01-01T01:06:01+08:00",
-  "changelog": "v3.6 新增「多方混战与三方以上阵营博弈（UID 83 + 四色阵营地图）」：①原生支持🔵我方(<b>/.lc-u)、🔴主敌方(<i>/.lc-u.foe)、🟡第三方(<u>/.lc-u.f3)、🟣第四方或无差别失控方(<s>/.lc-u.f4)同场混战与跨回合地图自动继承；②实装五维动态仇恨索敌（杜绝全场NPC无脑只围殴主角，NPC互殴真实耗骰扣血）、范围无差别波及与贴身缠斗流弹误伤、坐山观虎斗隐匿真结算、祸水东引借刀杀人、抢夺析出特性及单方先灭不提前终局规则。保留 summary 空格兼容天使酱预设。",
-  "sourceFile": "源堡×命定_复杂正文战斗移植包 v3.6.json"
+  "updatedAt": "2027-01-01T12:15:35+08:00",
+  "changelog": "v3.6.1 修复 ST-Prompt-Template 同消息段合并编译时的 EJS 顶层变量重名报错（Identifier 'own' has already been declared），为全书所有 EJS 条目封装独立块级作用域；同步包含 v3.6 多方混战（四色阵营/五维仇恨/流弹误伤/坐山观虎斗）、反攻惩罚与春宵状态栏。",
+  "sourceFile": "源堡×命定_复杂正文战斗移植包 v3.6.1.json"
 }
