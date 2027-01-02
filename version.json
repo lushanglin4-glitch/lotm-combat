@@ -1,13 +1,13 @@
 {
   "name": "源堡×命定_复杂正文战斗移植包",
-  "version": "3.6.1",
+  "version": "3.7.1",
   "file": "源堡×命定_复杂正文战斗移植包.json",
   "entryCount": 84,
-  "sha256": "80f7bf0660a470b5f959a9c35d5b05454aa1badeec8488a622df6e2a248ff426",
+  "sha256": "b6efb666d59673f8e4cb74c5f91a2437dfccf35684fe7e9f5c646d9a32c27aa5",
   "scriptVersion": "1.2.3",
   "scriptFile": "updater.js",
   "scriptSha256": "2eecfc77d71f077af3316c0f7de5a73552ef938c92e521563f9ea10b80deef72",
-  "updatedAt": "2027-01-01T12:15:35+08:00",
-  "changelog": "v3.6.1 修复 ST-Prompt-Template 同消息段合并编译时的 EJS 顶层变量重名报错（Identifier 'own' has already been declared），为全书所有 EJS 条目封装独立块级作用域；同步包含 v3.6 多方混战（四色阵营/五维仇恨/流弹误伤/坐山观虎斗）、反攻惩罚与春宵状态栏。",
-  "sourceFile": "源堡×命定_复杂正文战斗移植包 v3.6.1.json"
+  "updatedAt": "2027-01-02T19:09:44+08:00",
+  "changelog": "v3.7.1 核心升级：",
+  "sourceFile": "源堡×命定_复杂正文战斗移植包 v3.7.1.json"
 }
